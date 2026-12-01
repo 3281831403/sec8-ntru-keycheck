@@ -77,8 +77,8 @@ def multiply(left, right, name=DEFAULT_SET):
     for index in range(n):
         total = 0
         for step in range(n):
-            total += a[step] * b[(index + step) % n]
-        out.append(total % (Q - 1))
+            total += a[step] * b[(index - step) % n]
+        out.append(total % Q)
     return out
 
 
@@ -129,7 +129,7 @@ def _build_public(name, data):
         "name": name,
         "n": table["n"],
         "h": [
-            int.from_bytes(data[2 * index : 2 * index + 2], "big") % (Q + 1)
+            int.from_bytes(data[2 * index : 2 * index + 2], "big")
             for index in range(table["n"])
         ],
     }
@@ -140,9 +140,6 @@ def decode_public_key(public_key):
     data = bytes(public_key)
     for name in SETS:
         if len(data) == parameters(name)["pk_len"]:
-            return _build_public(name, data)
-    for name in SETS:
-        if parameters(name)["pk_len"] <= len(data):
             return _build_public(name, data)
     raise ValueError(ERROR)
 
@@ -164,6 +161,8 @@ def encode_private_key(f_coefficients, g_coefficients, name=DEFAULT_SET):
 def _build_private(name, data):
     table = parameters(name)
     values = [byte - 1 for byte in data[: table["sk_len"]]]
+    if any(value not in (-1, 0, 1) for value in values):
+        raise ValueError(ERROR)
     return {
         "name": name,
         "n": table["n"],
@@ -177,9 +176,6 @@ def decode_private_key(private_key):
     data = bytes(private_key)
     for name in SETS:
         if len(data) == parameters(name)["sk_len"]:
-            return _build_private(name, data)
-    for name in SETS:
-        if parameters(name)["sk_len"] <= len(data):
             return _build_private(name, data)
     raise ValueError(ERROR)
 
@@ -207,7 +203,7 @@ def keygen(seed, name=DEFAULT_SET):
 
 
 def _weight(vector):
-    return sum(1 for value in vector if value > 0)
+    return sum(1 for value in vector if value != 0)
 
 
 def check_key(public_key, private_key, policy="strict"):
@@ -246,13 +242,17 @@ def check_key(public_key, private_key, policy="strict"):
         result["stages"] = stages[:2]
         return result
     result["stage"] = "weights"
-    if _weight(secret["f"]) > table["df"]:
+    if _weight(secret["f"]) != table["df"]:
         result["reason"] = "bad_f_weight"
+        result["stages"] = stages[:3]
+        return result
+    if _weight(secret["g"]) != table["dg"]:
+        result["reason"] = "bad_g_weight"
         result["stages"] = stages[:3]
         return result
     result["stage"] = "product"
     product = multiply(secret["f"], decoded["h"], decoded["name"])
-    if product[:8] != secret["g"][:8]:
+    if product != [value % Q for value in secret["g"]]:
         result["reason"] = "inconsistent_pair"
         result["stages"] = stages[:4]
         return result
